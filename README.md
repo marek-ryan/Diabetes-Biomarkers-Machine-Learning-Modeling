@@ -1,14 +1,14 @@
-# 🩺 Pima Indians Diabetes — Biomarker Prediction Analysis
+# 🩺 Pima Indians Diabetes: biomarker prediction analysis
 
 > **What biomarker is the biggest predictor of Type 2 Diabetes?**
 
-A rigorous, end-to-end analysis of the Pima Indians Diabetes dataset that progressed from an initial exploratory notebook to a production-quality ML pipeline with corrected statistical methodology, proper evaluation, and interpretable results.
+A rigorous, end-to-end analysis of the Pima Indians Diabetes dataset (768 women, 8 features), taken from an exploratory notebook to a production-quality ML pipeline with corrected statistics, held-out test evaluation and interpretable results. Three classifiers reach ROC-AUC above 0.80 on the held-out test set, and every importance method ranks plasma glucose first.
 
 ---
 
-## 🔑 Key Finding
+## 🔑 Key finding
 
-**Plasma glucose concentration (2-hour oral glucose tolerance test)** is consistently the strongest predictor of diabetes across every analytical method tested — logistic regression coefficients, permutation importance, and SHAP values all converge on the same ranking:
+**Plasma glucose concentration (2-hour oral glucose tolerance test)** is the strongest predictor of diabetes under every method tested. Logistic regression coefficients, permutation importance and SHAP values all converge on the same ranking:
 
 | Rank | Feature | Permutation Importance | Odds Ratio (per 1 SD) |
 |------|---------|----------------------|----------------------|
@@ -19,33 +19,33 @@ A rigorous, end-to-end analysis of the Pima Indians Diabetes dataset that progre
 
 ---
 
-## 📊 Exploratory Data Analysis
+## 📊 Exploratory data analysis
 
-### Feature Distributions by Outcome
+### Feature distributions by outcome
 
-Kernel density estimates for every feature, split by diabetes status. After KNN imputation of zero-coded missing values, clear separations emerge for glucose, BMI, and age:
+Kernel density estimates for every feature, split by diabetes status. After KNN imputation of the zero-coded missing values, glucose, BMI and age separate clearly by outcome:
 
 ![Feature Distributions by Diabetes Outcome](plots/feature_distributions.png)
 
-### Correlation Structure
+### Correlation structure
 
-Lower-triangle heatmap showing Pearson correlations. Glucose has the highest correlation with the outcome; skin thickness and insulin are moderately correlated with each other (a known physiological relationship):
+Lower-triangle heatmap of Pearson correlations. Glucose has the highest correlation with the outcome, and skin thickness and insulin are moderately correlated with each other (a known physiological relationship):
 
 ![Correlation Matrix](plots/correlation_heatmap.png)
 
-### Diabetes Prevalence by Clinical Category
+### Diabetes prevalence by clinical category
 
-Diabetes rates increase sharply with BMI category (Obese > Overweight > Normal) and with age group, consistent with known epidemiology:
+Diabetes rates rise sharply with BMI category (Obese > Overweight > Normal) and with age group, in line with known epidemiology:
 
 ![Diabetes Rate by BMI Category and Age Group](plots/diabetes_rate_bmi_age.png)
 
 ---
 
-## 🧹 Data Quality & Preprocessing
+## 🧹 Data quality and preprocessing
 
-### Missing Value Analysis
+### Missing value analysis
 
-The dataset contains biologically impossible zero values in five features. Insulin is worst-affected (48.7% zeros). These are treated as missing and imputed with distance-weighted KNN (k = 5):
+Five features contain biologically impossible zero values, and insulin is the worst affected (48.7% zeros). The pipeline treats these zeros as missing and imputes them with distance-weighted KNN (k = 5):
 
 ![Missing Value Analysis](plots/missing_values.png)
 
@@ -59,9 +59,9 @@ The dataset contains biologically impossible zero values in five features. Insul
 
 ---
 
-## 🤖 Model Performance
+## 🤖 Model performance
 
-Three classifiers were trained with class-weight balancing on stratified splits (80/20), with the scaler fit on training data only. Performance on the **held-out test set**:
+Three classifiers were trained with class-weight balancing on a stratified 80/20 split, with the scaler fit on training data only. Performance on the **held-out test set**:
 
 ![Model Performance Comparison](plots/model_comparison.png)
 
@@ -71,47 +71,47 @@ Three classifiers were trained with class-weight balancing on stratified splits 
 | Random Forest | 0.632 | 0.813 | 0.692 |
 | XGBoost | 0.667 | 0.802 | 0.661 |
 
-### ROC & Precision-Recall Curves
+### ROC and precision-recall curves
 
-Side-by-side ROC and PR curves for all three models. All models substantially outperform random, with ROC-AUC > 0.80 and PR-AUC above the ≈ 0.35 class-prevalence baseline:
+Side-by-side ROC and PR curves for the three models. Each one beats random by a wide margin, with ROC-AUC above 0.80 and PR-AUC well above the 0.35 class-prevalence baseline:
 
 ![ROC and Precision-Recall Curves](plots/roc_pr_curves.png)
 
-### Calibration Analysis
+### Calibration analysis
 
-Calibration curves with Brier scores show how well predicted probabilities match observed frequencies. A model following the diagonal is perfectly calibrated:
+Calibration curves with Brier scores show how well predicted probabilities match observed frequencies. A model on the diagonal is perfectly calibrated:
 
 ![Calibration Curves](plots/calibration_curves.png)
 
 ---
 
-## 🔍 Feature Importance & Interpretability
+## 🔍 Feature importance and interpretability
 
-### Permutation Importance (with 95% Confidence Intervals)
+### Permutation importance (with 95% confidence intervals)
 
-Permutation importance (30 repeats) measures the drop in F1-score when each feature is shuffled. Error bars represent 95% CIs. **Glucose dominates across all three models:**
+Permutation importance (30 repeats) measures the drop in F1-score when each feature is shuffled, with error bars for the 95% CIs. **Glucose dominates in all three models:**
 
 ![Permutation Feature Importance with 95% CI](plots/permutation_importance.png)
 
-### SHAP Analysis (XGBoost)
+### SHAP analysis (XGBoost)
 
-SHAP values provide per-prediction explanations. The beeswarm plot shows that high glucose values (red dots) consistently push predictions toward diabetes:
+SHAP values explain each individual prediction. The beeswarm plot shows high glucose values (red dots) consistently pushing predictions toward diabetes:
 
 ![SHAP Beeswarm Plot](plots/shap_beeswarm.png)
 
-Mean absolute SHAP values confirm the global ranking — glucose, BMI, and age are the top three contributors:
+Mean absolute SHAP values confirm the global ranking: glucose, BMI and age are the top three contributors.
 
 ![SHAP Bar Plot](plots/shap_bar.png)
 
 ---
 
-## 🔬 Methodological Improvements
+## 🔬 Methodological improvements
 
-This project evolved from an initial analysis with several methodological issues. The improved pipeline corrects all of them:
+The first version of this analysis had nine methodological problems. The current pipeline fixes every one of them:
 
 | Issue | ❌ Original | ✅ Fixed |
 |-------|-----------|---------|
-| **Intercept** | `sm.Logit(y, X)` — no intercept (Pseudo R² = 0.059) | `sm.add_constant(X)` — Pseudo R² ≈ 0.25–0.30 |
+| **Intercept** | `sm.Logit(y, X)` with no intercept (Pseudo R² = 0.059) | `sm.add_constant(X)`, Pseudo R² ≈ 0.25-0.30 |
 | **Evaluation** | Evaluated on training data | Held-out test set only |
 | **Scaling** | `fit_transform` on full dataset (data leakage) | `fit` on train, `transform` on test |
 | **Cross-validation** | `KFold` (non-stratified) | `StratifiedKFold` |
@@ -123,7 +123,7 @@ This project evolved from an initial analysis with several methodological issues
 
 ---
 
-## 📁 Project Structure
+## 📁 Project structure
 
 ```
 Diabetes_dataset/
@@ -153,14 +153,13 @@ Diabetes_dataset/
 ├── model_pima.json                       # Saved model architecture (legacy)
 ├── best_weights.h5                       # Saved model weights (legacy)
 ├── save_plots.py                         # Script to regenerate all plots
-├── STATISTICAL_ANALYSIS.md               # Detailed statistical methodology
 ├── requirements.txt                      # Python dependencies
 └── README.md
 ```
 
 ---
 
-## 🚀 Quick Start
+## 🚀 Quick start
 
 ### Installation
 
@@ -168,7 +167,7 @@ Diabetes_dataset/
 pip install -r requirements.txt
 ```
 
-### Run the Improved ML Analysis
+### Run the improved ML analysis
 
 ```python
 from Diabetes_Analysis_Improved import run_complete_analysis
@@ -176,7 +175,7 @@ from Diabetes_Analysis_Improved import run_complete_analysis
 results = run_complete_analysis("pima-indians-diabetes.csv")
 ```
 
-### Run the Deep Learning Analysis
+### Run the deep learning analysis
 
 ```python
 from Diabetes_DeepLearning_Improved import run_nn_analysis
@@ -184,7 +183,7 @@ from Diabetes_DeepLearning_Improved import run_nn_analysis
 results = run_nn_analysis("pima-indians-diabetes.csv")
 ```
 
-### Regenerate All Plots
+### Regenerate all plots
 
 ```bash
 python save_plots.py
@@ -195,8 +194,8 @@ python save_plots.py
 ## 📋 Dataset
 
 **Source:** National Institute of Diabetes and Digestive and Kidney Diseases  
-**Population:** 768 Pima Indian women aged ≥ 21  
-**Class split:** 500 non-diabetic (65.1%) · 268 diabetic (34.9%)
+**Population:** 768 Pima Indian women aged 21 and over  
+**Class split:** 500 non-diabetic (65.1%), 268 diabetic (34.9%)
 
 | Feature | Description | Unit |
 |---------|-------------|------|
@@ -227,14 +226,14 @@ python save_plots.py
 
 ## ⚠️ Limitations
 
-1. **Population-specific** — Pima Indians have among the highest diabetes prevalence worldwide; results may not generalise to other populations.
-2. **Cross-sectional** — Cannot establish causal relationships between biomarkers and diabetes.
-3. **Missing data** — 48.7% of insulin values were zero-coded; even after KNN imputation, substantial uncertainty remains.
-4. **Sample size** — n = 768 limits statistical power for complex models and subgroup analyses.
-5. **Feature set** — HbA1c, fasting glucose, and other clinically important predictors are absent.
+1. **Population-specific:** Pima Indians have among the highest diabetes prevalence worldwide, so results may not generalize to other populations.
+2. **Cross-sectional:** the data cannot establish causal relationships between biomarkers and diabetes.
+3. **Missing data:** 48.7% of insulin values were zero-coded, and substantial uncertainty remains even after KNN imputation.
+4. **Sample size:** n = 768 limits statistical power for complex models and subgroup analyses.
+5. **Feature set:** HbA1c, fasting glucose and other clinically important predictors are absent.
 
 ---
 
-## 📄 License
+## 📄 Data source
 
 This project uses the publicly available [Pima Indians Diabetes Dataset](https://www.kaggle.com/datasets/uciml/pima-indians-diabetes-database) from the UCI Machine Learning Repository.
