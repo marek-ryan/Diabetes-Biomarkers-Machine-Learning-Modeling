@@ -1,482 +1,514 @@
+#!/usr/bin/env python3
 """
-Script to generate and save all analysis plots to the plots/ directory.
-Run this once to produce PNG files for the README.
+Regenerate the ten README figures from the analysis pipeline.
+
+Output:
+    images/*.png
+
+Usage:
+    python make_figures.py
 """
 
-import os
+import warnings
+
+import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-import matplotlib.pyplot as plt
-import seaborn as sns
-from sklearn.impute import KNNImputer
-from sklearn.model_selection import train_test_split, cross_val_score, StratifiedKFold
-from sklearn.preprocessing import StandardScaler
-from sklearn.linear_model import LogisticRegression
-from sklearn.ensemble import RandomForestClassifier
-from sklearn.metrics import (
-    roc_curve,
-    auc,
-    precision_recall_curve,
-    average_precision_score,
-    f1_score,
-    classification_report,
-    brier_score_loss,
-)
+import shap
+from matplotlib.colors import LinearSegmentedColormap
+from matplotlib.lines import Line2D
+from matplotlib.patches import Patch
+from scipy.stats import gaussian_kde
 from sklearn.calibration import calibration_curve
-from sklearn.inspection import permutation_importance
+from sklearn.metrics import precision_recall_curve, roc_curve
 
-try:
-    import xgboost as xgb
+import diabetes_pipeline as dp
 
-    HAS_XGB = True
-except ImportError:
-    HAS_XGB = False
+IMAGES_DIR = dp.ROOT / "images"
 
-try:
-    import shap
+SURFACE = "#fcfcfb"
+INK = "#0b0b0b"
+INK_2 = "#52514e"
+MUTED = "#898781"
+GRID = "#e1e0d9"
+AXIS = "#c3c2b7"
+BLUE = "#2a78d6"
+ORANGE = "#eb6834"
+GREEN = "#1baf7a"
 
-    HAS_SHAP = True
-except ImportError:
-    HAS_SHAP = False
+OUTCOME_COLORS = {0: BLUE, 1: ORANGE}
+OUTCOME_LABELS = {0: "No diabetes", 1: "Diabetes"}
+MODEL_COLORS = {
+    "Logistic regression": BLUE,
+    "Random forest": ORANGE,
+    "XGBoost": GREEN,
+}
+FEATURE_LABELS = {
+    "Pregnancies": "Pregnancies",
+    "Plasma_glucose_2h": "Glucose",
+    "Blood_pressure": "Blood pressure",
+    "Skin_thickness": "Skin thickness",
+    "Insulin_2h": "Insulin",
+    "BMI": "BMI",
+    "Diabetes_pedigree": "Diabetes pedigree",
+    "Age": "Age",
+}
+FEATURE_UNITS = {
+    "Pregnancies": "Pregnancies (count)",
+    "Plasma_glucose_2h": "Glucose, 2 h (mg/dL)",
+    "Blood_pressure": "Diastolic blood pressure (mm Hg)",
+    "Skin_thickness": "Triceps skinfold (mm)",
+    "Insulin_2h": "Insulin, 2 h (µU/mL)",
+    "BMI": "BMI (kg/m²)",
+    "Diabetes_pedigree": "Diabetes pedigree function",
+    "Age": "Age (years)",
+}
+AGE_TICKS = {"21-24": "21 to 24", "25-34": "25 to 34", "35-49": "35 to 49"}
 
-# ── Setup ────────────────────────────────────────────────────────────────
-SEED = 42
-np.random.seed(SEED)
-sns.set_style("whitegrid")
-sns.set_context("notebook", font_scale=1.1)
-
-PLOTS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "plots")
-os.makedirs(PLOTS_DIR, exist_ok=True)
-
-DATA_PATH = os.path.join(
-    os.path.dirname(os.path.abspath(__file__)), "pima-indians-diabetes.csv"
-)
-
-feature_cols = [
-    "Pregnancies",
-    "Plasma_glucose_2h",
-    "Blood_pressure",
-    "Skin_thickness",
-    "Insulin_2h",
-    "BMI",
-    "Diabetes_pedigree",
-    "Age",
-]
-col_names = feature_cols + ["Outcome"]
-
-# ── 1. Load and prepare data ────────────────────────────────────────────
-print("Loading data...")
-df = pd.read_csv(DATA_PATH, comment="#", header=None, names=col_names)
-print(f"Dataset shape: {df.shape}")
-print(f"Class distribution:\n{df['Outcome'].value_counts()}\n")
-
-# ── 2. Missing value analysis ───────────────────────────────────────────
-zero_cols = [
-    "Plasma_glucose_2h",
-    "Blood_pressure",
-    "Skin_thickness",
-    "Insulin_2h",
-    "BMI",
-]
-zero_counts = {col: (df[col] == 0).sum() for col in zero_cols}
-zero_pcts = {col: (df[col] == 0).mean() * 100 for col in zero_cols}
-
-print("Zero-coded missing values:")
-for col in zero_cols:
-    print(f"  {col}: {zero_counts[col]} ({zero_pcts[col]:.1f}%)")
-
-# ── 3. KNN Imputation ───────────────────────────────────────────────────
-print("\nApplying KNN imputation (k=5)...")
-df_imputed = df.copy()
-for col in zero_cols:
-    df_imputed[col] = df_imputed[col].replace(0, np.nan)
-
-imputer = KNNImputer(n_neighbors=5, weights="distance")
-df_imputed[feature_cols] = imputer.fit_transform(df_imputed[feature_cols])
-print("Imputation complete.\n")
-
-# ── PLOT 1: Feature Distributions by Outcome ────────────────────────────
-print("Generating: Feature Distributions by Outcome...")
-fig, axes = plt.subplots(3, 3, figsize=(14, 12))
-axes = axes.flatten()
-
-for i, col in enumerate(feature_cols):
-    for outcome in [0, 1]:
-        subset = df_imputed[df_imputed["Outcome"] == outcome][col]
-        label = "No Diabetes" if outcome == 0 else "Diabetes"
-        sns.kdeplot(data=subset, ax=axes[i], label=label, fill=True, alpha=0.3)
-    axes[i].set_title(col, fontsize=11)
-    axes[i].legend(fontsize=8)
-
-axes[-1].axis("off")
-fig.suptitle(
-    "Feature Distributions by Diabetes Outcome (After KNN Imputation)", fontsize=14
-)
-plt.tight_layout()
-plt.savefig(
-    os.path.join(PLOTS_DIR, "feature_distributions.png"), dpi=150, bbox_inches="tight"
-)
-plt.close()
-print("  ✓ Saved: plots/feature_distributions.png")
-
-# ── PLOT 2: Correlation Heatmap ──────────────────────────────────────────
-print("Generating: Correlation Heatmap...")
-fig, ax = plt.subplots(figsize=(10, 8))
-corr_matrix = df_imputed.corr()
-mask = np.triu(np.ones_like(corr_matrix, dtype=bool))
-sns.heatmap(
-    corr_matrix,
-    annot=True,
-    fmt=".2f",
-    cmap="RdBu_r",
-    center=0,
-    mask=mask,
-    square=True,
-    ax=ax,
-)
-ax.set_title("Correlation Matrix (Lower Triangle)", fontsize=14)
-plt.tight_layout()
-plt.savefig(
-    os.path.join(PLOTS_DIR, "correlation_heatmap.png"), dpi=150, bbox_inches="tight"
-)
-plt.close()
-print("  ✓ Saved: plots/correlation_heatmap.png")
-
-# ── PLOT 3: Diabetes Rate by BMI Category and Age Group ──────────────────
-print("Generating: Diabetes Rate by BMI/Age...")
+plt.rcParams.update({
+    "font.family": "Noto Sans",
+    "font.size": 10,
+    "figure.facecolor": SURFACE,
+    "axes.facecolor": SURFACE,
+    "axes.edgecolor": AXIS,
+    "axes.labelcolor": INK_2,
+    "axes.titlecolor": INK,
+    "axes.titlesize": 10.5,
+    "axes.titleweight": "semibold",
+    "axes.titlelocation": "left",
+    "axes.spines.top": False,
+    "axes.spines.right": False,
+    "xtick.color": MUTED,
+    "ytick.color": MUTED,
+    "xtick.labelcolor": INK_2,
+    "ytick.labelcolor": INK_2,
+    "grid.color": GRID,
+    "grid.linewidth": 0.8,
+    "legend.frameon": False,
+    "legend.fontsize": 9,
+    "legend.labelcolor": INK_2,
+    "savefig.dpi": 200,
+    "savefig.facecolor": SURFACE,
+})
 
 
-def get_bmi_category(bmi):
-    if bmi < 18.5:
-        return "Underweight"
-    elif bmi < 25:
-        return "Normal"
-    elif bmi < 30:
-        return "Overweight"
-    else:
-        return "Obese"
+def header(fig, title, subtitle):
+    """Bold title and gray subtitle, left-aligned at the top of the figure."""
+    height = fig.get_figheight()
+    fig.text(0.012, 1 - 0.14 / height, title, fontsize=14,
+             fontweight="semibold", color=INK, va="top")
+    fig.text(0.012, 1 - 0.48 / height, subtitle, fontsize=10,
+             color=INK_2, va="top")
 
 
-def get_age_group(age):
-    if age < 25:
-        return "21-24"
-    elif age < 35:
-        return "25-34"
-    elif age < 50:
-        return "35-49"
-    else:
-        return "50+"
+def clean_y_axis(ax):
+    ax.tick_params(axis="y", length=0)
+    ax.spines["left"].set_visible(False)
 
 
-df_eng = df_imputed.copy()
-df_eng["BMI_Category"] = df_eng["BMI"].apply(get_bmi_category)
-df_eng["Age_Group"] = df_eng["Age"].apply(get_age_group)
+def model_legend(fig, **kw):
+    handles = [Line2D([], [], color=c, linewidth=2.5, label=name)
+               for name, c in MODEL_COLORS.items()]
+    fig.legend(handles=handles, ncol=3, handlelength=1.6, **kw)
 
-fig, axes = plt.subplots(1, 2, figsize=(13, 5))
 
-bmi_order = ["Underweight", "Normal", "Overweight", "Obese"]
-diabetes_by_bmi = df_eng.groupby("BMI_Category")["Outcome"].mean().reindex(bmi_order)
-axes[0].bar(
-    diabetes_by_bmi.index, diabetes_by_bmi.values, color=sns.color_palette("viridis", 4)
-)
-axes[0].set_title("Diabetes Rate by BMI Category", fontsize=13)
-axes[0].set_ylabel("Diabetes Rate")
-axes[0].set_ylim(0, 0.7)
-for i, v in enumerate(diabetes_by_bmi.values):
-    axes[0].text(i, v + 0.01, f"{v:.0%}", ha="center", fontsize=10)
+# ============================================================================
+# EXPLORATORY
+# ============================================================================
 
-age_order = ["21-24", "25-34", "35-49", "50+"]
-diabetes_by_age = df_eng.groupby("Age_Group")["Outcome"].mean().reindex(age_order)
-axes[1].bar(
-    diabetes_by_age.index, diabetes_by_age.values, color=sns.color_palette("magma", 4)
-)
-axes[1].set_title("Diabetes Rate by Age Group", fontsize=13)
-axes[1].set_ylabel("Diabetes Rate")
-axes[1].set_ylim(0, 0.7)
-for i, v in enumerate(diabetes_by_age.values):
-    axes[1].text(i, v + 0.01, f"{v:.0%}", ha="center", fontsize=10)
+def plot_feature_distributions(df) -> plt.Figure:
+    """Density of each feature by outcome, observed values only."""
+    fig, axes = plt.subplots(2, 4, figsize=(10, 5.6))
+    fig.subplots_adjust(left=0.02, right=0.98, top=0.8, bottom=0.1,
+                        wspace=0.12, hspace=0.55)
+    for ax, col in zip(axes.flat, dp.FEATURE_COLS):
+        values = df[col].dropna()
+        grid = np.linspace(values.min(), values.max(), 300)
+        for outcome, color in OUTCOME_COLORS.items():
+            subset = values[df.loc[values.index, dp.TARGET_COL] == outcome]
+            density = gaussian_kde(subset)(grid)
+            ax.plot(grid, density, color=color, linewidth=1.8)
+            ax.fill_between(grid, density, color=color, alpha=0.1,
+                            linewidth=0)
+        ax.set_xlim(grid[0], grid[-1])
+        ax.set_ylim(bottom=0)
+        ax.set_yticks([])
+        ax.spines["left"].set_visible(False)
+        ax.tick_params(axis="x", labelsize=8.5)
+        ax.set_title(FEATURE_LABELS[col], fontsize=10.5)
+        ax.set_xlabel(FEATURE_UNITS[col], fontsize=8.5, color=MUTED)
+    counts = df[dp.TARGET_COL].value_counts()
+    handles = [Patch(color=OUTCOME_COLORS[k],
+                     label=f"{OUTCOME_LABELS[k]} ({counts[k]})")
+               for k in (1, 0)]
+    fig.legend(handles=handles, loc="upper right", ncol=2,
+               bbox_to_anchor=(0.985, 0.905), handlelength=1, handleheight=1)
+    header(fig, "Glucose separates the two groups most clearly",
+           f"Density of observed values by outcome, {len(df)} patients. "
+           "Zeros that cannot be real are left out.")
+    return fig
 
-plt.tight_layout()
-plt.savefig(
-    os.path.join(PLOTS_DIR, "diabetes_rate_bmi_age.png"), dpi=150, bbox_inches="tight"
-)
-plt.close()
-print("  ✓ Saved: plots/diabetes_rate_bmi_age.png")
 
-# ── 4. Prepare train / test data ────────────────────────────────────────
-print("\nPreparing train/test splits...")
-X = df_imputed[feature_cols].values
-y = df_imputed["Outcome"].values
+def plot_correlation_heatmap(df) -> plt.Figure:
+    """Lower-triangle Pearson correlations, pairwise on observed values."""
+    labels = {**FEATURE_LABELS, dp.TARGET_COL: "Diabetes"}
+    corr = (df[dp.FEATURE_COLS + [dp.TARGET_COL]].corr()
+            .rename(index=labels, columns=labels))
+    rows, cols = corr.index[1:], corr.columns[:-1]
+    grid = corr.loc[rows, cols].to_numpy()
+    mask = np.triu(np.ones_like(grid, dtype=bool), k=1)
+    limit = 0.7
 
-X_train, X_test, y_train, y_test = train_test_split(
-    X, y, test_size=0.2, random_state=SEED, stratify=y
-)
+    cmap = LinearSegmentedColormap.from_list("diverging",
+                                             [ORANGE, SURFACE, BLUE])
+    fig, ax = plt.subplots(figsize=(7.4, 7.2))
+    fig.subplots_adjust(left=0.2, right=0.98, top=0.87, bottom=0.14)
+    ax.set_anchor("W")
+    ax.imshow(np.ma.masked_array(grid, mask), cmap=cmap,
+              vmin=-limit, vmax=limit)
+    for i in range(grid.shape[0]):
+        for j in range(grid.shape[1]):
+            if not mask[i, j]:
+                label = f"{grid[i, j]:.2f}".replace("-0.00", "0.00")
+                ax.text(j, i, label, ha="center",
+                        va="center", fontsize=10, color=INK)
+    ax.set_xticks(range(len(cols)), cols, rotation=40, ha="right",
+                  rotation_mode="anchor")
+    ax.set_yticks(range(len(rows)), rows)
+    ax.tick_params(length=0)
+    for side in ["left", "bottom"]:
+        ax.spines[side].set_visible(False)
+    ax.set_xticks(np.arange(-0.5, len(cols)), minor=True)
+    ax.set_yticks(np.arange(-0.5, len(rows)), minor=True)
+    ax.grid(which="minor", color=SURFACE, linewidth=3)
+    ax.tick_params(which="minor", length=0)
+    ax.legend(handles=[Patch(color=ORANGE, label="Negative"),
+                       Patch(color=BLUE, label="Positive")],
+              loc="upper right", handlelength=1.2)
+    header(fig, "Glucose has the strongest link with diabetes",
+           f"Pearson r on observed values, {len(df)} patients. "
+           f"Color scale -{limit} to {limit}.")
+    return fig
 
-scaler = StandardScaler()
-X_train_scaled = scaler.fit_transform(X_train)
-X_test_scaled = scaler.transform(X_test)
 
-# ── 5. Train models ─────────────────────────────────────────────────────
-print("Training models...")
+def plot_diabetes_rate_bmi_age(df) -> plt.Figure:
+    """Diabetes rate by BMI category and age group."""
+    groups = dp.add_clinical_groups(df)
+    overall = df[dp.TARGET_COL].mean()
+    panels = [("BMI_category", "By BMI category"),
+              ("Age_group", "By age group (years)")]
+    fig, axes = plt.subplots(1, 2, figsize=(10, 4.4), sharey=True)
+    fig.subplots_adjust(left=0.07, right=0.98, top=0.74, bottom=0.1,
+                        wspace=0.12)
+    for ax, (col, title) in zip(axes, panels):
+        rates = dp.rate_by_group(groups, col)
+        x = np.arange(len(rates))
+        ax.bar(x, rates["rate"], width=0.62, color=ORANGE, zorder=2)
+        for xi, row in zip(x, rates.itertuples()):
+            ax.annotate(f"{row.rate:.0%}", (xi, row.rate), xytext=(0, 15),
+                        textcoords="offset points", ha="center",
+                        fontsize=10, fontweight="semibold", color=INK)
+            ax.annotate(f"{row.n_diabetes} of {row.n}", (xi, row.rate),
+                        xytext=(0, 3), textcoords="offset points",
+                        ha="center", fontsize=8.5, color=MUTED)
+        ax.axhline(overall, color=INK_2, linewidth=1, linestyle=(0, (4, 3)),
+                   zorder=3)
+        ticks = [AGE_TICKS.get(str(v), str(v)) for v in rates[col]]
+        ax.set_xticks(x, ticks)
+        ax.tick_params(axis="x", length=0)
+        ax.set_title(title, pad=8)
+        ax.set_ylim(0, 0.66)
+        ax.yaxis.set_major_formatter(lambda v, _: f"{v:.0%}")
+        ax.yaxis.grid(True, zorder=0)
+        ax.set_axisbelow(True)
+    axes[0].annotate(f"all patients {overall:.0%}", (-0.45, overall),
+                     xytext=(0, 4), textcoords="offset points",
+                     fontsize=8.5, color=INK_2)
+    axes[0].set_ylabel("Share with diabetes")
+    clean_y_axis(axes[1])
+    n_no_bmi = int(df["BMI"].isna().sum())
+    header(fig, "Diabetes is most common in obese patients and from age 35",
+           f"Share with diabetes per group, {len(df)} patients. "
+           f"{n_no_bmi} patients without a BMI are left out of the left panel.")
+    return fig
 
-models = {}
 
-# Logistic Regression
-lr = LogisticRegression(class_weight="balanced", max_iter=1000, random_state=SEED)
-lr.fit(X_train_scaled, y_train)
-models["Logistic Regression"] = lr
-
-# Random Forest
-rf = RandomForestClassifier(
-    n_estimators=200, class_weight="balanced", random_state=SEED, max_depth=6
-)
-rf.fit(X_train_scaled, y_train)
-models["Random Forest"] = rf
-
-# XGBoost
-if HAS_XGB:
-    n_pos = y_train.sum()
-    n_neg = len(y_train) - n_pos
-    xgb_model = xgb.XGBClassifier(
-        n_estimators=200,
-        max_depth=4,
-        learning_rate=0.1,
-        scale_pos_weight=n_neg / n_pos,
-        random_state=SEED,
-        eval_metric="logloss",
-        use_label_encoder=False,
+def plot_missing_values(df_raw) -> plt.Figure:
+    """Share of impossible zeros per feature."""
+    zeros = (
+        dp.count_zeros(df_raw)
+        .query("zero_means_missing")
+        .sort_values("pct_zero")
     )
-    xgb_model.fit(X_train_scaled, y_train)
-    models["XGBoost"] = xgb_model
+    n_any = int(dp.mark_missing(df_raw)[dp.FEATURE_COLS]
+                .isna().any(axis=1).sum())
+    fig, ax = plt.subplots(figsize=(9, 3.8))
+    fig.subplots_adjust(left=0.16, right=0.97, top=0.76, bottom=0.18)
+    y = np.arange(len(zeros))
+    ax.barh(y, zeros["pct_zero"], height=0.6, color=ORANGE, zorder=2)
+    for yi, row in zip(y, zeros.itertuples()):
+        ax.annotate(f"{row.pct_zero:.1f}%", (row.pct_zero, yi),
+                    xytext=(6, 0), textcoords="offset points", va="center",
+                    fontsize=10, fontweight="semibold", color=INK)
+        ax.annotate(f"{row.n_zero} of {len(df_raw)}", (row.pct_zero, yi),
+                    xytext=(48, 0), textcoords="offset points", va="center",
+                    fontsize=9, color=MUTED)
+    ax.set_yticks(y, [FEATURE_LABELS[f] for f in zeros["feature"]])
+    clean_y_axis(ax)
+    ax.set_xlim(0, 62)
+    ax.xaxis.set_major_formatter(lambda v, _: f"{v:.0f}%")
+    ax.set_xlabel("Patients with a zero recorded")
+    ax.xaxis.grid(True, zorder=0)
+    ax.set_axisbelow(True)
+    header(fig, "Insulin is missing for almost half the patients",
+           f"Zeros that cannot be real measurements, treated as missing. "
+           f"{n_any} of {len(df_raw)} patients have at least one gap.")
+    return fig
 
-# Collect results
-results = {}
-for name, model in models.items():
-    y_pred = model.predict(X_test_scaled)
-    y_prob = model.predict_proba(X_test_scaled)[:, 1]
-    fpr, tpr, _ = roc_curve(y_test, y_prob)
-    precision, recall, _ = precision_recall_curve(y_test, y_prob)
-    results[name] = {
-        "y_pred": y_pred,
-        "y_prob": y_prob,
-        "f1": f1_score(y_test, y_pred),
-        "roc_auc": auc(fpr, tpr),
-        "pr_auc": average_precision_score(y_test, y_prob),
-    }
 
-print("  Models trained:", list(models.keys()))
-for name, r in results.items():
-    print(
-        f"  {name}: F1={r['f1']:.3f}, ROC-AUC={r['roc_auc']:.3f}, PR-AUC={r['pr_auc']:.3f}"
-    )
+# ============================================================================
+# MODEL PERFORMANCE
+# ============================================================================
 
-# ── PLOT 4: ROC Curves ──────────────────────────────────────────────────
-print("\nGenerating: ROC Curves...")
-fig, axes = plt.subplots(1, 2, figsize=(14, 6))
-colors = ["#1f77b4", "#2ca02c", "#d62728"]
+def holdout_note(y_test) -> str:
+    return (f"{len(y_test)} held-out patients, {int(y_test.sum())} "
+            "with diabetes")
 
-ax = axes[0]
-for (name, r), color in zip(results.items(), colors):
-    fpr, tpr, _ = roc_curve(y_test, r["y_prob"])
-    ax.plot(fpr, tpr, color=color, lw=2, label=f"{name} (AUC = {r['roc_auc']:.3f})")
-ax.plot([0, 1], [0, 1], "k--", lw=1, label="Random")
-ax.set_xlabel("False Positive Rate")
-ax.set_ylabel("True Positive Rate")
-ax.set_title("ROC Curves")
-ax.legend(loc="lower right")
-ax.grid(True, alpha=0.3)
 
-ax = axes[1]
-baseline = y_test.mean()
-for (name, r), color in zip(results.items(), colors):
-    precision, recall, _ = precision_recall_curve(y_test, r["y_prob"])
-    ax.plot(
-        recall, precision, color=color, lw=2, label=f"{name} (AP = {r['pr_auc']:.3f})"
-    )
-ax.axhline(
-    y=baseline, color="k", linestyle="--", lw=1, label=f"Baseline ({baseline:.2f})"
-)
-ax.set_xlabel("Recall")
-ax.set_ylabel("Precision")
-ax.set_title("Precision-Recall Curves")
-ax.legend(loc="upper right")
-ax.grid(True, alpha=0.3)
+def plot_roc_pr_curves(holdout, y_test) -> plt.Figure:
+    """Hold-out ROC and precision-recall curves."""
+    fig, (ax_roc, ax_pr) = plt.subplots(1, 2, figsize=(10, 5.2))
+    fig.subplots_adjust(left=0.07, right=0.98, top=0.76, bottom=0.11,
+                        wspace=0.22)
+    baseline = y_test.mean()
+    for name, m in holdout.items():
+        color = MODEL_COLORS[name]
+        fpr, tpr, _ = roc_curve(y_test, m["y_prob"])
+        ax_roc.plot(fpr, tpr, color=color, linewidth=1.8,
+                    label=f"{m['roc_auc']:.3f}")
+        precision, recall, _ = precision_recall_curve(y_test, m["y_prob"])
+        ax_pr.plot(recall, precision, color=color, linewidth=1.8,
+                   drawstyle="steps-post", label=f"{m['pr_auc']:.3f}")
+    ax_roc.plot([0, 1], [0, 1], color=MUTED, linewidth=1,
+                linestyle=(0, (4, 3)))
+    ax_roc.annotate("chance", (0.62, 0.62), xytext=(4, -4),
+                    textcoords="offset points", ha="left", va="top",
+                    fontsize=8.5, color=MUTED, rotation=38)
+    ax_pr.axhline(baseline, color=MUTED, linewidth=1, linestyle=(0, (4, 3)))
+    ax_pr.annotate(f"prevalence {baseline:.2f}", (1.0, baseline),
+                   xytext=(0, -4), textcoords="offset points", ha="right",
+                   va="top", fontsize=8.5, color=MUTED)
+    ax_roc.set(xlabel="False positive rate", ylabel="True positive rate",
+               title="ROC curve")
+    ax_pr.set(xlabel="Recall", ylabel="Precision",
+              title="Precision-recall curve")
+    for ax, loc, metric in [(ax_roc, "lower right", "ROC-AUC"),
+                            (ax_pr, "lower left", "PR-AUC")]:
+        ax.set_xlim(0, 1)
+        ax.set_ylim(0, 1.02)
+        ax.grid(True)
+        ax.set_axisbelow(True)
+        ax.legend(loc=loc, title=metric, title_fontsize=9,
+                  alignment="left", handlelength=1.4,
+                  facecolor=SURFACE, framealpha=1, frameon=True,
+                  edgecolor=SURFACE)
+    model_legend(fig, loc="lower right", bbox_to_anchor=(0.98, 0.79))
+    header(fig, "The three models trace near-identical curves",
+           f"{holdout_note(y_test)}. Dashed lines show chance and "
+           "the share with diabetes.")
+    return fig
 
-plt.tight_layout()
-plt.savefig(os.path.join(PLOTS_DIR, "roc_pr_curves.png"), dpi=150, bbox_inches="tight")
-plt.close()
-print("  ✓ Saved: plots/roc_pr_curves.png")
 
-# ── PLOT 5: Calibration Curves ──────────────────────────────────────────
-print("Generating: Calibration Curves...")
-fig, ax = plt.subplots(figsize=(8, 8))
-
-for (name, r), color in zip(results.items(), colors):
-    brier = brier_score_loss(y_test, r["y_prob"])
-    fraction_pos, mean_pred = calibration_curve(y_test, r["y_prob"], n_bins=10)
-    ax.plot(
-        mean_pred,
-        fraction_pos,
-        "s-",
-        color=color,
-        label=f"{name} (Brier = {brier:.3f})",
-    )
-ax.plot([0, 1], [0, 1], "k--", lw=1, label="Perfectly Calibrated")
-ax.set_xlabel("Mean Predicted Probability")
-ax.set_ylabel("Fraction of Positives")
-ax.set_title("Calibration Curves")
-ax.legend(loc="upper left")
-ax.grid(True, alpha=0.3)
-plt.tight_layout()
-plt.savefig(
-    os.path.join(PLOTS_DIR, "calibration_curves.png"), dpi=150, bbox_inches="tight"
-)
-plt.close()
-print("  ✓ Saved: plots/calibration_curves.png")
-
-# ── PLOT 6: Permutation Feature Importance ───────────────────────────────
-print("Generating: Permutation Feature Importance (this may take a moment)...")
-perm_results = {}
-for name, model in models.items():
-    perm = permutation_importance(
-        model, X_test_scaled, y_test, n_repeats=30, random_state=SEED, scoring="f1"
-    )
-    perm_df = pd.DataFrame(
-        {
-            "Feature": feature_cols,
-            "Importance": perm.importances_mean,
-            "Std": perm.importances_std,
-        }
-    )
-    perm_results[name] = perm_df
-
-fig, axes = plt.subplots(1, len(models), figsize=(5 * len(models), 5))
-if len(models) == 1:
-    axes = [axes]
-
-for ax, (name, perm_df) in zip(axes, perm_results.items()):
-    perm_df_sorted = perm_df.sort_values("Importance")
-    ax.barh(
-        perm_df_sorted["Feature"],
-        perm_df_sorted["Importance"],
-        xerr=1.96 * perm_df_sorted["Std"],
-        capsize=3,
-        alpha=0.8,
-        color=sns.color_palette("viridis", len(feature_cols)),
-    )
-    ax.set_xlabel("Mean Decrease in F1-Score")
-    ax.set_title(name)
-    ax.axvline(x=0, color="k", linestyle="--", linewidth=0.5)
-
-plt.suptitle("Permutation Feature Importance with 95% CI", fontsize=14)
-plt.tight_layout()
-plt.savefig(
-    os.path.join(PLOTS_DIR, "permutation_importance.png"), dpi=150, bbox_inches="tight"
-)
-plt.close()
-print("  ✓ Saved: plots/permutation_importance.png")
-
-# ── PLOT 7: SHAP Summary ────────────────────────────────────────────────
-if HAS_SHAP and HAS_XGB:
-    print("Generating: SHAP Analysis...")
-    model_for_shap = models["XGBoost"]
-    explainer = shap.TreeExplainer(model_for_shap)
-    shap_values = explainer.shap_values(X_test_scaled)
-
-    # Beeswarm
-    plt.figure(figsize=(10, 7))
-    shap.summary_plot(
-        shap_values, X_test_scaled, feature_names=feature_cols, show=False
-    )
-    plt.title("SHAP Feature Importance — XGBoost (Beeswarm)", fontsize=14)
-    plt.tight_layout()
-    plt.savefig(
-        os.path.join(PLOTS_DIR, "shap_beeswarm.png"), dpi=150, bbox_inches="tight"
-    )
-    plt.close()
-    print("  ✓ Saved: plots/shap_beeswarm.png")
-
-    # Bar
-    plt.figure(figsize=(10, 6))
-    shap.summary_plot(
-        shap_values,
-        X_test_scaled,
-        feature_names=feature_cols,
-        plot_type="bar",
-        show=False,
-    )
-    plt.title("Mean |SHAP| Feature Importance", fontsize=14)
-    plt.tight_layout()
-    plt.savefig(os.path.join(PLOTS_DIR, "shap_bar.png"), dpi=150, bbox_inches="tight")
-    plt.close()
-    print("  ✓ Saved: plots/shap_bar.png")
-else:
-    print("  ⚠ Skipping SHAP plots (missing shap or xgboost)")
-
-# ── PLOT 8: Missing Value Analysis ───────────────────────────────────────
-print("Generating: Missing Value Analysis...")
-fig, ax = plt.subplots(figsize=(10, 5))
-
-cols_sorted = sorted(zero_cols, key=lambda c: zero_pcts[c], reverse=True)
-bars = ax.barh(
-    [c for c in cols_sorted],
-    [zero_pcts[c] for c in cols_sorted],
-    color=sns.color_palette("Reds_r", len(cols_sorted)),
-)
-for bar, col in zip(bars, cols_sorted):
-    ax.text(
-        bar.get_width() + 0.5,
-        bar.get_y() + bar.get_height() / 2,
-        f"{zero_counts[col]} ({zero_pcts[col]:.1f}%)",
-        va="center",
-        fontsize=10,
-    )
-ax.set_xlabel("Percentage of Zeros (%)")
-ax.set_title("Biologically Impossible Zero Values by Feature", fontsize=13)
-ax.set_xlim(0, 60)
-plt.tight_layout()
-plt.savefig(os.path.join(PLOTS_DIR, "missing_values.png"), dpi=150, bbox_inches="tight")
-plt.close()
-print("  ✓ Saved: plots/missing_values.png")
-
-# ── PLOT 9: Model Performance Comparison ─────────────────────────────────
-print("Generating: Model Performance Comparison...")
-metrics_names = ["F1-Score", "ROC-AUC", "PR-AUC"]
-fig, ax = plt.subplots(figsize=(10, 5))
-
-x = np.arange(len(models))
-width = 0.22
-
-for i, metric_key in enumerate(["f1", "roc_auc", "pr_auc"]):
-    vals = [results[m][metric_key] for m in results]
-    bars = ax.bar(x + i * width, vals, width, label=metrics_names[i], alpha=0.85)
-    for bar in bars:
-        ax.text(
-            bar.get_x() + bar.get_width() / 2,
-            bar.get_height() + 0.005,
-            f"{bar.get_height():.3f}",
-            ha="center",
-            va="bottom",
-            fontsize=8,
+def plot_calibration_curves(holdout, y_test) -> plt.Figure:
+    """Reliability curves on equal-size bins, with Brier scores."""
+    n_bins = 5
+    fig, ax = plt.subplots(figsize=(6.6, 6.6))
+    fig.subplots_adjust(left=0.12, right=0.97, top=0.86, bottom=0.09)
+    ax.plot([0, 1], [0, 1], color=MUTED, linewidth=1, linestyle=(0, (4, 3)))
+    ax.annotate("perfect calibration", (0.62, 0.62), xytext=(-8, 8),
+                textcoords="offset points", ha="left", va="bottom",
+                fontsize=8.5, color=MUTED, rotation=45,
+                rotation_mode="anchor")
+    for name, m in holdout.items():
+        frac_pos, mean_pred = calibration_curve(
+            y_test, m["y_prob"], n_bins=n_bins, strategy="quantile",
         )
+        ax.plot(mean_pred, frac_pos, "o-", color=MODEL_COLORS[name],
+                linewidth=1.8, markersize=5,
+                label=f"{name}, Brier {m['brier']:.3f}")
+    ax.set_xlim(0, 1)
+    ax.set_ylim(0, 1)
+    ax.set_aspect("equal")
+    ax.set_anchor("W")
+    ax.grid(True)
+    ax.set_axisbelow(True)
+    ax.set_xlabel("Mean predicted probability")
+    ax.set_ylabel("Share with diabetes")
+    ax.legend(loc="upper left", handlelength=1.6)
+    header(fig, "All three models overstate risk in the top bin",
+           f"{holdout_note(y_test)}, {n_bins} bins of about "
+           f"{round(len(y_test) / n_bins)} patients. Lower Brier is better.")
+    return fig
 
-ax.set_xticks(x + width)
-ax.set_xticklabels(list(results.keys()))
-ax.set_ylabel("Score")
-ax.set_title("Model Performance Comparison (Test Set)", fontsize=13)
-ax.legend()
-ax.set_ylim(0, 1.0)
-ax.grid(axis="y", alpha=0.3)
-plt.tight_layout()
-plt.savefig(
-    os.path.join(PLOTS_DIR, "model_comparison.png"), dpi=150, bbox_inches="tight"
-)
-plt.close()
-print("  ✓ Saved: plots/model_comparison.png")
 
-# ── Done ─────────────────────────────────────────────────────────────────
-print(f"\n{'='*60}")
-print(f"All plots saved to: {PLOTS_DIR}/")
-print(f"{'='*60}")
-for f in sorted(os.listdir(PLOTS_DIR)):
-    print(f"  📊 {f}")
+def plot_model_comparison(holdout, y_test) -> plt.Figure:
+    """Hold-out ROC-AUC, PR-AUC and F1, one panel per metric."""
+    metrics = {"roc_auc": "ROC-AUC", "pr_auc": "PR-AUC", "f1": "F1"}
+    names = list(holdout)
+    fig, axes = plt.subplots(1, 3, figsize=(10, 3.6), sharey=True)
+    fig.subplots_adjust(left=0.15, right=0.97, top=0.71, bottom=0.12,
+                        wspace=0.1)
+    y = np.arange(len(names))
+    for ax, (key, label) in zip(axes, metrics.items()):
+        values = [holdout[n][key] for n in names]
+        ax.barh(y, values, height=0.6,
+                color=[MODEL_COLORS[n] for n in names], zorder=2)
+        for yi, v in zip(y, values):
+            ax.annotate(f"{v:.3f}", (v, yi), xytext=(5, 0),
+                        textcoords="offset points", va="center",
+                        fontsize=10, fontweight="semibold", color=INK)
+        ax.set_xlim(0, 1.15)
+        ax.set_xticks([0, 0.5, 1])
+        ax.set_title(label, pad=6)
+        ax.xaxis.grid(True, zorder=0)
+        ax.set_axisbelow(True)
+        clean_y_axis(ax)
+    axes[0].set_yticks(y, names)
+    axes[0].invert_yaxis()
+    header(fig, "All three models reach 0.81 to 0.82 ROC-AUC; "
+           "XGBoost has the lowest F1",
+           f"{holdout_note(y_test)}. F1 at a 0.5 threshold.")
+    return fig
+
+
+# ============================================================================
+# INTERPRETATION
+# ============================================================================
+
+def plot_permutation_importance(permutation) -> plt.Figure:
+    """Permutation importance per model, mean with a 1.96 sd interval."""
+    order = (pd.concat(permutation.values())
+             .groupby("feature")["mean"].mean()
+             .sort_values(ascending=False).index)
+    lows = min((t["mean"] - 1.96 * t["sd"]).min() for t in permutation.values())
+    highs = max((t["mean"] + 1.96 * t["sd"]).max()
+                for t in permutation.values())
+    fig, axes = plt.subplots(1, len(permutation), figsize=(10, 4.8),
+                             sharey=True)
+    fig.subplots_adjust(left=0.15, right=0.98, top=0.76, bottom=0.12,
+                        wspace=0.1)
+    y = np.arange(len(order))
+    for ax, (name, table) in zip(axes, permutation.items()):
+        table = table.set_index("feature").loc[order]
+        color = MODEL_COLORS[name]
+        half = 1.96 * table["sd"]
+        ax.hlines(y, table["mean"] - half, table["mean"] + half,
+                  color=color, alpha=0.35, linewidth=4, zorder=2)
+        ax.scatter(table["mean"], y, s=34, color=color, edgecolors=SURFACE,
+                   linewidths=1.2, zorder=3)
+        ax.axvline(0, color=INK_2, linewidth=0.8, zorder=1)
+        ax.set_xlim(lows - 0.02, highs + 0.02)
+        ax.set_title(name, pad=6, color=color)
+        ax.set_xlabel("Drop in F1")
+        ax.xaxis.grid(True, zorder=0)
+        ax.set_axisbelow(True)
+        clean_y_axis(ax)
+    axes[0].set_yticks(y, [FEATURE_LABELS[f] for f in order])
+    axes[0].invert_yaxis()
+    header(fig, "Glucose matters most for every model; the rest varies",
+           "Drop in hold-out F1 when one feature is shuffled, 30 repeats. "
+           "Dot is the mean, bar is ±1.96 sd. Rows in order of mean drop "
+           "across the three models.")
+    return fig
+
+
+def plot_shap_beeswarm(shap_values, X_test_shap) -> plt.Figure:
+    """SHAP beeswarm for XGBoost on hold-out rows."""
+    cmap = LinearSegmentedColormap.from_list("feature", [BLUE, "#c9c6bd",
+                                                         ORANGE])
+    np.random.seed(dp.SEED)  # beeswarm jitter is random
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", FutureWarning)
+        shap.summary_plot(
+            shap_values, X_test_shap.rename(columns=FEATURE_LABELS),
+            show=False, plot_size=(10, 5.8), cmap=cmap,
+            color_bar_label="Feature value (scaled)",
+        )
+    fig = plt.gcf()
+    fig.subplots_adjust(left=0.17, right=0.9, top=0.84, bottom=0.11)
+    ax = fig.axes[0]
+    ax.set_xlabel("SHAP value (log-odds); right pushes toward diabetes",
+                  fontsize=10, color=INK_2)
+    ax.tick_params(axis="y", labelsize=10, labelcolor=INK_2)
+    ax.tick_params(axis="x", labelsize=9, labelcolor=INK_2, colors=MUTED)
+    ax.spines["bottom"].set_color(AXIS)
+    for line in ax.get_lines():
+        line.set_color(GRID)
+    colorbar = fig.axes[-1]
+    colorbar.tick_params(labelsize=9, labelcolor=INK_2)
+    colorbar.yaxis.label.set_color(INK_2)
+    colorbar.yaxis.label.set_size(9)
+    header(fig, "High glucose pushes XGBoost toward a diabetes call",
+           f"SHAP values for {len(X_test_shap)} held-out patients, "
+           "one dot per patient. Rows sorted by mean |SHAP|.")
+    return fig
+
+
+def plot_shap_bar(shap_summary, n_patients) -> plt.Figure:
+    """Mean absolute SHAP per feature for XGBoost."""
+    table = shap_summary.sort_values("mean_abs_shap", ascending=False)
+    fig, ax = plt.subplots(figsize=(9, 4.4))
+    fig.subplots_adjust(left=0.17, right=0.97, top=0.78, bottom=0.16)
+    y = np.arange(len(table))
+    ax.barh(y, table["mean_abs_shap"], height=0.62,
+            color=[BLUE if i == 0 else "#8fb6e6" for i in y], zorder=2)
+    for yi, v in zip(y, table["mean_abs_shap"]):
+        ax.annotate(f"{v:.2f}", (v, yi), xytext=(5, 0),
+                    textcoords="offset points", va="center", fontsize=10,
+                    fontweight="semibold", color=INK)
+    ax.set_yticks(y, [FEATURE_LABELS[f] for f in table["feature"]])
+    ax.invert_yaxis()
+    clean_y_axis(ax)
+    ax.set_xlim(0, table["mean_abs_shap"].max() * 1.12)
+    ax.set_xlabel("Mean |SHAP value|, log-odds")
+    ax.xaxis.grid(True, zorder=0)
+    ax.set_axisbelow(True)
+    header(fig, "Glucose carries the most weight in XGBoost",
+           f"Mean absolute SHAP value over {n_patients} held-out patients. "
+           "Pedigree and age tie at 0.48.")
+    return fig
+
+
+# ============================================================================
+# MAIN
+# ============================================================================
+
+def save(fig: plt.Figure, name: str) -> None:
+    fig.savefig(IMAGES_DIR / name)
+    plt.close(fig)
+    print(f"Saved images/{name}")
+
+
+def main() -> None:
+    plt.switch_backend("Agg")
+    IMAGES_DIR.mkdir(exist_ok=True)
+    res = dp.run_analysis()
+    df, y_test, holdout = res["df"], res["y_test"], res["holdout"]
+
+    save(plot_feature_distributions(df), "feature_distributions.png")
+    save(plot_correlation_heatmap(df), "correlation_heatmap.png")
+    save(plot_diabetes_rate_bmi_age(df), "diabetes_rate_bmi_age.png")
+    save(plot_missing_values(res["df_raw"]), "missing_values.png")
+    save(plot_roc_pr_curves(holdout, y_test), "roc_pr_curves.png")
+    save(plot_calibration_curves(holdout, y_test), "calibration_curves.png")
+    save(plot_model_comparison(holdout, y_test), "model_comparison.png")
+    save(plot_permutation_importance(res["permutation"]),
+         "permutation_importance.png")
+    save(plot_shap_beeswarm(res["shap_values"], res["X_test_shap"]),
+         "shap_beeswarm.png")
+    save(plot_shap_bar(res["shap_summary"], len(res["X_test_shap"])),
+         "shap_bar.png")
+
+
+if __name__ == "__main__":
+    main()
