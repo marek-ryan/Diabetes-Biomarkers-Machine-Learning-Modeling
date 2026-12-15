@@ -1,0 +1,4 @@
+model,cv_roc_auc_mean,cv_roc_auc_sd,roc_auc,pr_auc,f1,precision,recall,accuracy,brier
+Logistic regression,0.8436,0.017,0.8137,0.6641,0.661,0.6094,0.7222,0.7403,0.181
+Random forest,0.8362,0.0275,0.8174,0.6871,0.6614,0.5753,0.7778,0.7208,0.1736
+XGBoost,0.7929,0.0337,0.8133,0.6696,0.5946,0.5789,0.6111,0.7078,0.1868
