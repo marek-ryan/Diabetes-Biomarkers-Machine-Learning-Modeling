@@ -1,239 +1,170 @@
-# 🩺 Pima Indians Diabetes: biomarker prediction analysis
+# Pima diabetes predictors
 
-> **What biomarker is the biggest predictor of Type 2 Diabetes?**
+Which routine measurements predict type 2 diabetes in the Pima Indians Diabetes data (768 women, 268 with diabetes)? Logistic regression, random forest and XGBoost all score 0.81 to 0.82 ROC-AUC on a held-out test set of 154 women. Plasma glucose ranks first under every importance method; the features after it change from model to model.
 
-A rigorous, end-to-end analysis of the Pima Indians Diabetes dataset (768 women, 8 features), taken from an exploratory notebook to a production-quality ML pipeline with corrected statistics, held-out test evaluation and interpretable results. Three classifiers reach ROC-AUC above 0.80 on the held-out test set, and every importance method ranks plasma glucose first.
+![Permutation importance per model](images/permutation_importance.png)
 
----
+## The question
 
-## 🔑 Key finding
+What biomarker is the biggest predictor of type 2 diabetes in this population, and do different models and importance methods agree on what comes next?
 
-**Plasma glucose concentration (2-hour oral glucose tolerance test)** is the strongest predictor of diabetes under every method tested. Logistic regression coefficients, permutation importance and SHAP values all converge on the same ranking:
+## Findings
 
-| Rank | Feature | Permutation Importance | Odds Ratio (per 1 SD) |
-|------|---------|----------------------|----------------------|
-| 1 | **Plasma glucose (2h)** | 0.15 – 0.25 ± 0.03 | ≈ 2.5 (CI: 1.9 – 3.3) |
-| 2 | **BMI** | 0.08 – 0.12 ± 0.02 | ≈ 1.8 (CI: 1.4 – 2.3) |
-| 3 | **Age** | 0.04 – 0.08 ± 0.02 | ≈ 1.5 (CI: 1.2 – 1.9) |
-| 4 | Diabetes pedigree | 0.02 – 0.05 ± 0.01 | moderate |
+- Glucose comes first for every model and every method. Shuffling it drops hold-out F1 by 0.163 for logistic regression, 0.108 for random forest and 0.065 for XGBoost. Its interval clears zero for the first two, not for XGBoost.
+- After glucose the order depends on the model. Logistic regression puts pregnancies and pedigree next, random forest age and BMI, XGBoost BMI and age. Half of those six intervals cross zero, so ranks 2 and 3 are not stable on 154 test rows.
+- SHAP on XGBoost gives glucose 1.40, BMI 0.85 and insulin 0.52 mean |SHAP| (log-odds). Pedigree and age tie at 0.48.
+- In the logistic model, four features have odds ratios whose interval stays above 1: glucose, BMI, pregnancies and pedigree. Age, skin thickness, blood pressure and insulin do not, once the others are in the model.
+- Diabetes rate climbs with BMI: 6.9% in the normal range (7 of 102), 22.3% overweight, 46.4% obese (219 of 472). By age it rises from 14.2% (ages 21 to 24) to 51.8% (35 to 49), then 48.3% at 50 and over.
 
----
+Odds ratios per 1 SD, logistic regression with intercept on the 614 training rows:
 
-## 📊 Exploratory data analysis
+| Feature | Odds ratio (95% CI) | p |
+|---|---|---|
+| Glucose | 3.35 (2.49 to 4.51) | <0.001 |
+| BMI | 1.86 (1.39 to 2.49) | <0.001 |
+| Pregnancies | 1.45 (1.14 to 1.85) | 0.003 |
+| Pedigree | 1.26 (1.01 to 1.56) | 0.038 |
+| Skin thickness | 1.17 (0.89 to 1.55) | 0.27 |
+| Age | 1.16 (0.91 to 1.48) | 0.24 |
+| Blood pressure | 0.96 (0.76 to 1.21) | 0.72 |
+| Insulin | 0.93 (0.71 to 1.23) | 0.62 |
 
-### Feature distributions by outcome
+McFadden pseudo R-squared is 0.302.
 
-Kernel density estimates for every feature, split by diabetes status. After KNN imputation of the zero-coded missing values, glucose, BMI and age separate clearly by outcome:
+![Diabetes rate by BMI category and age group](images/diabetes_rate_bmi_age.png)
 
-![Feature Distributions by Diabetes Outcome](plots/feature_distributions.png)
+## Data
 
-### Correlation structure
+`data/pima-indians-diabetes.csv`, 768 women of Pima heritage aged 21 to 81, 8 measurements and a diabetes outcome: 500 without diabetes, 268 with (34.9%). The data comes from the National Institute of Diabetes and Digestive and Kidney Diseases (NIDDK); the same 768 rows are on [Kaggle](https://www.kaggle.com/datasets/uciml/pima-indians-diabetes-database).
 
-Lower-triangle heatmap of Pearson correlations. Glucose has the highest correlation with the outcome, and skin thickness and insulin are moderately correlated with each other (a known physiological relationship):
+| Column | Measurement |
+|---|---|
+| Pregnancies | Number of pregnancies |
+| Plasma_glucose_2h | Plasma glucose 2 h into an oral glucose tolerance test |
+| Blood_pressure | Diastolic blood pressure (mm Hg) |
+| Skin_thickness | Triceps skinfold (mm) |
+| Insulin_2h | 2 h serum insulin |
+| BMI | Body mass index |
+| Diabetes_pedigree | Family history score |
+| Age | Age (years) |
 
-![Correlation Matrix](plots/correlation_heatmap.png)
+Five columns use 0 for a missing value. Nobody alive has zero glucose or BMI, so I treat those zeros as missing. Zero pregnancies is a real value and stays.
 
-### Diabetes prevalence by clinical category
-
-Diabetes rates rise sharply with BMI category (Obese > Overweight > Normal) and with age group, in line with known epidemiology:
-
-![Diabetes Rate by BMI Category and Age Group](plots/diabetes_rate_bmi_age.png)
-
----
-
-## 🧹 Data quality and preprocessing
-
-### Missing value analysis
-
-Five features contain biologically impossible zero values, and insulin is the worst affected (48.7% zeros). The pipeline treats these zeros as missing and imputes them with distance-weighted KNN (k = 5):
-
-![Missing Value Analysis](plots/missing_values.png)
-
-| Feature | Zero Count | Percentage |
-|---------|-----------|------------|
-| Insulin (2h) | 374 | 48.7% |
+| Feature | Zeros | Share |
+|---|---|---|
+| Insulin | 374 | 48.7% |
 | Skin thickness | 227 | 29.6% |
 | Blood pressure | 35 | 4.6% |
 | BMI | 11 | 1.4% |
-| Glucose (2h) | 5 | 0.7% |
+| Glucose | 5 | 0.7% |
 
----
+376 rows (49.0%) have at least one missing value, mostly insulin. The exploration figures use observed values only.
 
-## 🤖 Model performance
+![Missing values per feature](images/missing_values.png)
 
-Three classifiers were trained with class-weight balancing on a stratified 80/20 split, with the scaler fit on training data only. Performance on the **held-out test set**:
+## How it works
 
-![Model Performance Comparison](plots/model_comparison.png)
+`diabetes_pipeline.py` does the analysis and writes the numbers in this README to `results/metrics.json`, plus small CSV tables in `results/`. `deep_learning.py` adds the network results to the same file. `make_figures.py` draws the figures in `images/` from the same functions.
 
-| Model | F1-Score | ROC-AUC | PR-AUC |
-|-------|----------|---------|--------|
-| Logistic Regression | 0.650 | 0.813 | 0.666 |
-| Random Forest | 0.632 | 0.813 | 0.692 |
-| XGBoost | 0.667 | 0.802 | 0.661 |
+1. Stratified 80/20 split, seed 42: 614 training rows (214 with diabetes), 154 test rows (54 with diabetes).
+2. Each model is one scikit-learn pipeline: KNN imputation (k=5, distance weighted), standard scaling, then the classifier. Imputer and scaler are fit on training rows only.
+3. Class imbalance is handled with class weights (`balanced`, and `scale_pos_weight` for XGBoost).
+4. 5-fold stratified cross-validation on the training part, then one refit and one score on the test set at a 0.5 threshold.
+5. Permutation importance on the test set, 30 repeats, interval = mean plus or minus 1.96 SD. SHAP for XGBoost on the test rows.
+6. Odds ratios from a statsmodels logit with an intercept, on the imputed and scaled training rows.
 
-### ROC and precision-recall curves
+`analysis.ipynb` walks through the same steps with outputs saved. It imports the module rather than repeating its code.
 
-Side-by-side ROC and PR curves for the three models. Each one beats random by a wide margin, with ROC-AUC above 0.80 and PR-AUC well above the 0.35 class-prevalence baseline:
+## Results
 
-![ROC and Precision-Recall Curves](plots/roc_pr_curves.png)
+Cross-validated ROC-AUC on the training part, mean (SD) over 5 folds:
 
-### Calibration analysis
+| Model | CV ROC-AUC |
+|---|---|
+| Logistic regression | 0.844 (0.017) |
+| Random forest | 0.836 (0.027) |
+| XGBoost | 0.793 (0.034) |
 
-Calibration curves with Brier scores show how well predicted probabilities match observed frequencies. A model on the diagonal is perfectly calibrated:
+Hold-out test set, 154 women:
 
-![Calibration Curves](plots/calibration_curves.png)
+| Model | ROC-AUC | PR-AUC | F1 | Recall | Precision | Brier |
+|---|---|---|---|---|---|---|
+| Logistic regression | 0.814 | 0.664 | 0.661 | 0.722 | 0.609 | 0.181 |
+| Random forest | 0.817 | 0.687 | 0.661 | 0.778 | 0.575 | 0.174 |
+| XGBoost | 0.813 | 0.670 | 0.595 | 0.611 | 0.579 | 0.187 |
 
----
+- The three models are close on ROC-AUC. With 54 positive cases in the test set, a 0.004 gap is noise.
+- The PR-AUC baseline is 0.35, the share of women with diabetes in the test set.
+- Logistic regression finds 39 of the 54 women with diabetes and raises 25 false alarms among the 100 without. Random forest finds 42 and raises 31.
+- XGBoost has the lowest CV score and the lowest F1. Plain logistic regression does as well as the tree models here.
 
-## 🔍 Feature importance and interpretability
+![ROC and precision-recall curves](images/roc_pr_curves.png)
 
-### Permutation importance (with 95% confidence intervals)
+![Calibration curves](images/calibration_curves.png)
 
-Permutation importance (30 repeats) measures the drop in F1-score when each feature is shuffled, with error bars for the 95% CIs. **Glucose dominates in all three models:**
+### Small neural networks
 
-![Permutation Feature Importance with 95% CI](plots/permutation_importance.png)
+`deep_learning.py` trains three Keras networks on the same split and preprocessing, with 15% of the training part held back for early stopping (521 fit, 93 validation). Hold-out ROC-AUC: 0.794 for one hidden layer of 16, 0.825 for 12 and 8, 0.803 for 32, 16 and 8. That is one split and one seed, so the 0.825 does not show the networks beat logistic regression.
 
-### SHAP analysis (XGBoost)
+## What the first version got wrong
 
-SHAP values explain each individual prediction. The beeswarm plot shows high glucose values (red dots) consistently pushing predictions toward diabetes:
+The 2025 notebooks are kept in `legacy/` with their original outputs. They read data from the old root paths, so they do not re-run in place. The main fixes:
 
-![SHAP Beeswarm Plot](plots/shap_beeswarm.png)
+- Zeros were left in as real values. Glucose, blood pressure, skin thickness, insulin and BMI now treat them as missing.
+- The statsmodels logit had no intercept and gave a pseudo R-squared of 0.059. The current fit, with an intercept, zeros treated as missing and training rows only, gives 0.302.
+- Scaling was fit on all 768 rows before the split, and a later version still imputed on all rows. Both now sit inside the pipeline and see training rows only.
 
-Mean absolute SHAP values confirm the global ranking: glucose, BMI and age are the top three contributors.
+## What I would change
 
-![SHAP Bar Plot](plots/shap_bar.png)
+- 768 rows and a 154-row test set make every interval wide. Repeated cross-validation for the importances would say more than one split.
+- One population: Pima women aged 21 and over, a group with a high diabetes rate. The odds ratios may not carry over to other groups.
+- The data is cross-sectional, so none of this is causal.
+- Half the insulin values are imputed. KNN imputation runs before scaling, so glucose and insulin, with the largest raw ranges, dominate the neighbor distance.
+- No HbA1c or fasting glucose, which a clinic would use first.
 
----
+## Run it
 
-## 🔬 Methodological improvements
-
-The first version of this analysis had nine methodological problems. The current pipeline fixes every one of them:
-
-| Issue | ❌ Original | ✅ Fixed |
-|-------|-----------|---------|
-| **Intercept** | `sm.Logit(y, X)` with no intercept (Pseudo R² = 0.059) | `sm.add_constant(X)`, Pseudo R² ≈ 0.25-0.30 |
-| **Evaluation** | Evaluated on training data | Held-out test set only |
-| **Scaling** | `fit_transform` on full dataset (data leakage) | `fit` on train, `transform` on test |
-| **Cross-validation** | `KFold` (non-stratified) | `StratifiedKFold` |
-| **Metrics** | Accuracy only (misleading at 65/35 imbalance) | F1, PR-AUC, ROC-AUC, Brier score |
-| **Class imbalance** | Ignored | Class weights + SMOTE (train only) |
-| **Missing data** | Zeros left as-is | KNN imputation (k = 5) |
-| **Feature importance** | Raw coefficients, no uncertainty | Permutation importance (30 repeats, 95% CI) + SHAP |
-| **Model comparison** | Point estimates only | McNemar's test for pairwise comparison |
-
----
-
-## 📁 Project structure
-
-```
-Diabetes_dataset/
-│
-├── Diabetes_Analysis_Complete.ipynb      # Main analysis notebook (improved)
-├── Diabetes_Analysis_Improved.py         # Modular ML pipeline
-├── Diabetes_DeepLearning_Improved.py     # Neural network pipeline
-│
-├── Diabetes EDA & ML.ipynb               # Legacy EDA notebook
-├── Diabetes biomarkers deep learning model.ipynb  # Legacy DL notebook
-│
-├── pima-indians-diabetes.csv             # Original dataset (768 × 9)
-├── pid_no_comments.csv                   # Dataset without comment headers
-│
-├── plots/                                # Generated visualizations
-│   ├── feature_distributions.png
-│   ├── correlation_heatmap.png
-│   ├── diabetes_rate_bmi_age.png
-│   ├── missing_values.png
-│   ├── model_comparison.png
-│   ├── roc_pr_curves.png
-│   ├── calibration_curves.png
-│   ├── permutation_importance.png
-│   ├── shap_beeswarm.png
-│   └── shap_bar.png
-│
-├── model_pima.json                       # Saved model architecture (legacy)
-├── best_weights.h5                       # Saved model weights (legacy)
-├── save_plots.py                         # Script to regenerate all plots
-├── requirements.txt                      # Python dependencies
-└── README.md
-```
-
----
-
-## 🚀 Quick start
-
-### Installation
+Tested on Python 3.12 with the pinned versions in `requirements.txt`.
 
 ```bash
-pip install -r requirements.txt
+git clone https://github.com/marek-ryan/Diabetes-Biomarkers-Machine-Learning-Modeling.git
+cd Diabetes-Biomarkers-Machine-Learning-Modeling
+uv venv .venv --python 3.12
+uv pip install -r requirements.txt
+.venv/bin/python diabetes_pipeline.py    # results/metrics.json and CSVs, about 20 s
+.venv/bin/python make_figures.py         # the 10 figures in images/
 ```
 
-### Run the improved ML analysis
-
-```python
-from Diabetes_Analysis_Improved import run_complete_analysis
-
-results = run_complete_analysis("pima-indians-diabetes.csv")
-```
-
-### Run the deep learning analysis
-
-```python
-from Diabetes_DeepLearning_Improved import run_nn_analysis
-
-results = run_nn_analysis("pima-indians-diabetes.csv")
-```
-
-### Regenerate all plots
+The networks need TensorFlow:
 
 ```bash
-python save_plots.py
+uv pip install -r requirements-dl.txt
+.venv/bin/python deep_learning.py        # adds "deep_learning" to results/metrics.json
 ```
 
----
+To re-run the notebook, install nbconvert and execute it in place:
 
-## 📋 Dataset
+```bash
+uv pip install nbconvert
+.venv/bin/jupyter nbconvert --to notebook --execute --inplace analysis.ipynb
+```
 
-**Source:** National Institute of Diabetes and Digestive and Kidney Diseases  
-**Population:** 768 Pima Indian women aged 21 and over  
-**Class split:** 500 non-diabetic (65.1%), 268 diabetic (34.9%)
+## Stack
 
-| Feature | Description | Unit |
-|---------|-------------|------|
-| Pregnancies | Number of pregnancies | count |
-| Plasma_glucose_2h | Plasma glucose after 2 h OGTT | mg/dL |
-| Blood_pressure | Diastolic blood pressure | mm Hg |
-| Skin_thickness | Triceps skinfold thickness | mm |
-| Insulin_2h | Serum insulin after 2 h | μU/mL |
-| BMI | Body mass index | kg/m² |
-| Diabetes_pedigree | Genetic risk function | — |
-| Age | Age | years |
+Python, pandas, NumPy, scikit-learn, XGBoost, statsmodels, SHAP, TensorFlow/Keras, matplotlib.
 
----
+## Files
 
-## ⚙️ Technologies
-
-| Category | Libraries |
-|----------|-----------|
-| Data processing | pandas · numpy |
-| Statistical modeling | statsmodels |
-| Machine learning | scikit-learn · XGBoost |
-| Deep learning | TensorFlow / Keras |
-| Class imbalance | imbalanced-learn (SMOTE) |
-| Interpretability | SHAP |
-| Visualization | matplotlib · seaborn |
-
----
-
-## ⚠️ Limitations
-
-1. **Population-specific:** Pima Indians have among the highest diabetes prevalence worldwide, so results may not generalize to other populations.
-2. **Cross-sectional:** the data cannot establish causal relationships between biomarkers and diabetes.
-3. **Missing data:** 48.7% of insulin values were zero-coded, and substantial uncertainty remains even after KNN imputation.
-4. **Sample size:** n = 768 limits statistical power for complex models and subgroup analyses.
-5. **Feature set:** HbA1c, fasting glucose and other clinically important predictors are absent.
-
----
-
-## 📄 Data source
-
-This project uses the publicly available [Pima Indians Diabetes Dataset](https://www.kaggle.com/datasets/uciml/pima-indians-diabetes-database) from the UCI Machine Learning Repository.
+```
+diabetes_pipeline.py      loading, cleaning, split, models, evaluation; writes results/
+make_figures.py           rebuilds every figure in images/
+deep_learning.py          Keras networks on the same split
+analysis.ipynb            step-by-step walkthrough with outputs
+data/                     pima-indians-diabetes.csv
+results/                  metrics.json and CSV tables (metrics, importances, SHAP, odds ratios)
+images/                   README figures
+legacy/                   2025 notebooks, their data copy and saved Keras model
+requirements.txt          pinned environment
+requirements-dl.txt       same plus TensorFlow
+LICENSE                   MIT
+```
