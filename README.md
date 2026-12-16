@@ -1,25 +1,24 @@
 # Pima diabetes predictors
 
-Which routine measurements predict type 2 diabetes in the Pima Indians Diabetes data (768 women, 268 with diabetes)? Logistic regression, random forest and XGBoost all score 0.81 to 0.82 ROC-AUC on a held-out test set of 154 women. Plasma glucose ranks first under every importance method; the features after it change from model to model.
+Which routine measurements predict type 2 diabetes in the Pima Indians Diabetes data (768 women, 268 with diabetes)? Logistic regression, random forest and XGBoost all score 0.81 to 0.82 ROC-AUC on a held-out test set of 154 women. Plasma glucose ranks first by permutation importance, SHAP and odds ratio; the features after it change from model to model.
 
 ![Permutation importance per model](images/permutation_importance.png)
 
 ## In short
 
-- Glucose has the largest odds ratio: 3.35 per 1 SD (2.49 to 4.51).
-- Diabetes rate climbs from 6.9% in the normal BMI range to 46.4% in the obese range.
+- Each 1 SD (standard deviation) rise in glucose multiplies the odds of diabetes by 3.35 (95% CI 2.49 to 4.51), the largest odds ratio of any feature.
+- Diabetes rate climbs with BMI: 6.9% in the normal range (7 of 102), 22.3% overweight, 46.4% obese (219 of 472).
 - Plain logistic regression does as well as random forest and XGBoost here.
 
 ## Findings
 
-- Glucose comes first for every model and every method. Shuffling it drops hold-out F1 by 0.163 for logistic regression, 0.108 for random forest and 0.065 for XGBoost. Its interval clears zero for the first two, not for XGBoost.
-- After glucose the order depends on the model: pregnancies and pedigree for logistic regression, age and BMI for random forest, BMI and age for XGBoost. Half of those six intervals cross zero, so ranks 2 and 3 are not stable on 154 test rows.
-- SHAP on XGBoost gives glucose 1.40, BMI 0.85 and insulin 0.52 mean |SHAP| (log-odds). Pedigree and age tie at 0.48.
-- In the logistic model, glucose, BMI, pregnancies and pedigree have odds ratio intervals above 1. Age, skin thickness, blood pressure and insulin do not, once the others are in the model.
-- Diabetes rate climbs with BMI: 6.9% in the normal range (7 of 102), 22.3% overweight, 46.4% obese (219 of 472).
-- By age it rises from 14.2% (ages 21 to 24) to 51.8% (35 to 49), then 48.3% at 50 and over.
+- Permutation importance shuffles one feature and measures how much test set F1 drops. Shuffling glucose drops it by 0.163 for logistic regression, 0.108 for random forest and 0.065 for XGBoost. Over 30 shuffles, the interval of that drop (mean plus or minus 1.96 SD) stays above zero for logistic regression and random forest. For XGBoost it includes zero.
+- After glucose the order depends on the model: pregnancies and pedigree (a family history score) for logistic regression, age and BMI for random forest, BMI and age for XGBoost. Three of those six second and third places (BMI for random forest, BMI and age for XGBoost) have an interval that crosses zero, so ranks 2 and 3 are not stable on 154 test rows.
+- SHAP on XGBoost also puts glucose first (mean absolute SHAP 1.40, in log-odds), then BMI (0.85) and insulin (0.52). Pedigree and age tie at 0.48.
+- In the logistic model, glucose, BMI, pregnancies and pedigree are linked to higher odds of diabetes (95% CI above 1). Age, skin thickness, blood pressure and insulin show no clear effect once the others are in the model (CI includes 1).
+- Diabetes rate also rises with age, from 14.2% (ages 21 to 24) to 51.8% (35 to 49), then 48.3% at 50 and over.
 
-Odds ratios per 1 SD, logistic regression with intercept on the 614 training rows:
+Odds ratios per 1 SD from logistic regression on the 614 training rows:
 
 | Feature | Odds ratio (95% CI) | p |
 |---|---|---|
@@ -31,8 +30,6 @@ Odds ratios per 1 SD, logistic regression with intercept on the 614 training row
 | Age | 1.16 (0.91 to 1.48) | 0.24 |
 | Blood pressure | 0.96 (0.76 to 1.21) | 0.72 |
 | Insulin | 0.93 (0.71 to 1.23) | 0.62 |
-
-McFadden pseudo R-squared is 0.302.
 
 ![Diabetes rate by BMI category and age group](images/diabetes_rate_bmi_age.png)
 
@@ -52,18 +49,18 @@ Five columns use 0 for a missing value. Nobody alive has zero glucose or BMI, so
 | BMI | 11 | 1.4% |
 | Glucose | 5 | 0.7% |
 
-376 rows (49.0%) have at least one missing value, mostly insulin. The exploration figures use observed values only.
+376 rows (49.0%) have at least one missing value, mostly insulin. Figures of the raw data, such as diabetes rate by BMI and age, leave missing values out.
 
 ![Missing values per feature](images/missing_values.png)
 
 ## How it works
 
-`diabetes_pipeline.py` runs the analysis and writes the numbers in this README to `results/metrics.json`, plus CSV tables in `results/`. `deep_learning.py` adds the network results to the same file, and `make_figures.py` draws the figures in `images/`.
+`diabetes_pipeline.py` and `deep_learning.py` write the numbers in this README to `results/metrics.json`.
 
 1. Stratified 80/20 split, seed 42: 614 training rows (214 with diabetes), 154 test rows (54 with diabetes).
 2. One scikit-learn pipeline per model: KNN imputation (k=5, distance weighted), standard scaling, then the classifier. Imputer and scaler are fit on training rows only.
 3. Class weights for the imbalance (`balanced`, and `scale_pos_weight` for XGBoost).
-4. 5-fold stratified cross-validation on the training part, then one refit and one score on the test set at a 0.5 threshold.
+4. 5-fold stratified cross-validation on the training rows, then each model is refit on all of them and scored once on the test set at a 0.5 threshold.
 5. Permutation importance on the test set, 30 repeats, interval = mean plus or minus 1.96 SD. SHAP for XGBoost on the test rows.
 6. Odds ratios from a statsmodels logit with an intercept, on the imputed and scaled training rows.
 
@@ -71,7 +68,7 @@ Five columns use 0 for a missing value. Nobody alive has zero glucose or BMI, so
 
 ## Results
 
-Cross-validated ROC-AUC on the training part, mean (SD) over 5 folds:
+Cross-validated ROC-AUC on the training rows, mean (SD) over 5 folds:
 
 | Model | CV ROC-AUC |
 |---|---|
@@ -79,7 +76,7 @@ Cross-validated ROC-AUC on the training part, mean (SD) over 5 folds:
 | Random forest | 0.836 (0.027) |
 | XGBoost | 0.793 (0.034) |
 
-Hold-out test set, 154 women:
+Test set, 154 women:
 
 | Model | ROC-AUC | PR-AUC | F1 | Recall | Precision | Brier |
 |---|---|---|---|---|---|---|
@@ -90,7 +87,6 @@ Hold-out test set, 154 women:
 - With 54 positive cases in the test set, the 0.004 ROC-AUC gap between the models is noise.
 - The PR-AUC baseline is 0.35, the share of women with diabetes in the test set.
 - Logistic regression finds 39 of the 54 women with diabetes and raises 25 false alarms among the 100 without. Random forest finds 42 and raises 31.
-- XGBoost has the lowest CV score and the lowest F1.
 
 ![ROC and precision-recall curves](images/roc_pr_curves.png)
 
@@ -98,22 +94,22 @@ Hold-out test set, 154 women:
 
 ### Small neural networks
 
-`deep_learning.py` trains three Keras networks on the same split and preprocessing. Hold-out ROC-AUC: 0.794 for one hidden layer of 16, 0.825 for 12 and 8, 0.803 for 32, 16 and 8. That is one split and one seed, so the 0.825 does not show the networks beat logistic regression.
+`deep_learning.py` trains three Keras networks on the same split and preprocessing. Test set ROC-AUC is 0.794 with one hidden layer (16 units), 0.825 with two (12 and 8) and 0.803 with three (32, 16 and 8). On one split and one seed, the 0.825 does not show the networks beat logistic regression (0.814).
 
 ## What the first version got wrong
 
-The 2025 notebooks are in `legacy/` with their original outputs. They read data from the old root paths, so they do not re-run in place.
+The first version of this analysis, the 2025 notebooks, is in `legacy/` with its original outputs.
 
 - Zeros in glucose, blood pressure, skin thickness, insulin and BMI were left in as real values.
-- The statsmodels logit had no intercept and gave a pseudo R-squared of 0.059. With an intercept, zeros treated as missing and training rows only, it gives 0.302.
-- Scaling was fit on all 768 rows before the split, and a later version still imputed on all rows.
+- The statsmodels logit had no intercept and gave a McFadden pseudo R-squared of 0.059. With an intercept, zeros treated as missing and training rows only, it gives 0.302.
+- Scaling was fit on all 768 rows before the split. A later version of the scripts still fit the imputer on all rows. The current pipeline fits both on training rows only.
 
-## What I would change
+## Limits
 
-- 768 rows and a 154-row test set make every interval wide. Repeated cross-validation for the importances would say more than one split.
+- 768 rows and a 154-row test set make every interval wide. Repeated cross-validation would say more about the importances than one split.
 - The data covers only Pima women aged 21 and over, a group with a high diabetes rate. The odds ratios may not carry over to other groups.
 - The data is cross-sectional, so none of this is causal.
-- Half the insulin values are imputed. KNN imputation runs before scaling, so glucose and insulin, with the largest raw ranges, dominate the neighbor distance.
+- Half the insulin values are imputed. The KNN imputer runs on unscaled values, so it picks neighbors mostly by glucose and insulin, the two features with the largest raw ranges.
 - No HbA1c or fasting glucose, which a clinic would use first.
 
 ## Run it
