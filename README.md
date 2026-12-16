@@ -4,17 +4,20 @@ Which routine measurements predict type 2 diabetes in the Pima Indians Diabetes 
 
 ![Permutation importance per model](images/permutation_importance.png)
 
-## The question
+## In short
 
-What biomarker is the biggest predictor of type 2 diabetes in this population, and do different models and importance methods agree on what comes next?
+- Glucose has the largest odds ratio: 3.35 per 1 SD (2.49 to 4.51).
+- Diabetes rate climbs from 6.9% in the normal BMI range to 46.4% in the obese range.
+- Plain logistic regression does as well as random forest and XGBoost here.
 
 ## Findings
 
 - Glucose comes first for every model and every method. Shuffling it drops hold-out F1 by 0.163 for logistic regression, 0.108 for random forest and 0.065 for XGBoost. Its interval clears zero for the first two, not for XGBoost.
-- After glucose the order depends on the model. Logistic regression puts pregnancies and pedigree next, random forest age and BMI, XGBoost BMI and age. Half of those six intervals cross zero, so ranks 2 and 3 are not stable on 154 test rows.
+- After glucose the order depends on the model: pregnancies and pedigree for logistic regression, age and BMI for random forest, BMI and age for XGBoost. Half of those six intervals cross zero, so ranks 2 and 3 are not stable on 154 test rows.
 - SHAP on XGBoost gives glucose 1.40, BMI 0.85 and insulin 0.52 mean |SHAP| (log-odds). Pedigree and age tie at 0.48.
-- In the logistic model, four features have odds ratios whose interval stays above 1: glucose, BMI, pregnancies and pedigree. Age, skin thickness, blood pressure and insulin do not, once the others are in the model.
-- Diabetes rate climbs with BMI: 6.9% in the normal range (7 of 102), 22.3% overweight, 46.4% obese (219 of 472). By age it rises from 14.2% (ages 21 to 24) to 51.8% (35 to 49), then 48.3% at 50 and over.
+- In the logistic model, glucose, BMI, pregnancies and pedigree have odds ratio intervals above 1. Age, skin thickness, blood pressure and insulin do not, once the others are in the model.
+- Diabetes rate climbs with BMI: 6.9% in the normal range (7 of 102), 22.3% overweight, 46.4% obese (219 of 472).
+- By age it rises from 14.2% (ages 21 to 24) to 51.8% (35 to 49), then 48.3% at 50 and over.
 
 Odds ratios per 1 SD, logistic regression with intercept on the 614 training rows:
 
@@ -35,20 +38,11 @@ McFadden pseudo R-squared is 0.302.
 
 ## Data
 
-`data/pima-indians-diabetes.csv`, 768 women of Pima heritage aged 21 to 81, 8 measurements and a diabetes outcome: 500 without diabetes, 268 with (34.9%). The data comes from the National Institute of Diabetes and Digestive and Kidney Diseases (NIDDK); the same 768 rows are on [Kaggle](https://www.kaggle.com/datasets/uciml/pima-indians-diabetes-database).
+`data/pima-indians-diabetes.csv`: 768 women of Pima heritage aged 21 to 81, 8 measurements and a diabetes outcome (500 without diabetes, 268 with, 34.9%). The data comes from the National Institute of Diabetes and Digestive and Kidney Diseases (NIDDK); the same 768 rows are on [Kaggle](https://www.kaggle.com/datasets/uciml/pima-indians-diabetes-database).
 
-| Column | Measurement |
-|---|---|
-| Pregnancies | Number of pregnancies |
-| Plasma_glucose_2h | Plasma glucose 2 h into an oral glucose tolerance test |
-| Blood_pressure | Diastolic blood pressure (mm Hg) |
-| Skin_thickness | Triceps skinfold (mm) |
-| Insulin_2h | 2 h serum insulin |
-| BMI | Body mass index |
-| Diabetes_pedigree | Family history score |
-| Age | Age (years) |
+The measurements are number of pregnancies, plasma glucose 2 h into an oral glucose tolerance test, diastolic blood pressure, triceps skinfold, 2 h serum insulin, BMI, a family history score (pedigree) and age.
 
-Five columns use 0 for a missing value. Nobody alive has zero glucose or BMI, so I treat those zeros as missing. Zero pregnancies is a real value and stays.
+Five columns use 0 for a missing value. Nobody alive has zero glucose or BMI, so I treat those zeros as missing. Zero pregnancies is real and stays.
 
 | Feature | Zeros | Share |
 |---|---|---|
@@ -64,16 +58,16 @@ Five columns use 0 for a missing value. Nobody alive has zero glucose or BMI, so
 
 ## How it works
 
-`diabetes_pipeline.py` does the analysis and writes the numbers in this README to `results/metrics.json`, plus small CSV tables in `results/`. `deep_learning.py` adds the network results to the same file. `make_figures.py` draws the figures in `images/` from the same functions.
+`diabetes_pipeline.py` runs the analysis and writes the numbers in this README to `results/metrics.json`, plus CSV tables in `results/`. `deep_learning.py` adds the network results to the same file, and `make_figures.py` draws the figures in `images/`.
 
 1. Stratified 80/20 split, seed 42: 614 training rows (214 with diabetes), 154 test rows (54 with diabetes).
-2. Each model is one scikit-learn pipeline: KNN imputation (k=5, distance weighted), standard scaling, then the classifier. Imputer and scaler are fit on training rows only.
-3. Class imbalance is handled with class weights (`balanced`, and `scale_pos_weight` for XGBoost).
+2. One scikit-learn pipeline per model: KNN imputation (k=5, distance weighted), standard scaling, then the classifier. Imputer and scaler are fit on training rows only.
+3. Class weights for the imbalance (`balanced`, and `scale_pos_weight` for XGBoost).
 4. 5-fold stratified cross-validation on the training part, then one refit and one score on the test set at a 0.5 threshold.
 5. Permutation importance on the test set, 30 repeats, interval = mean plus or minus 1.96 SD. SHAP for XGBoost on the test rows.
 6. Odds ratios from a statsmodels logit with an intercept, on the imputed and scaled training rows.
 
-`analysis.ipynb` walks through the same steps with outputs saved. It imports the module rather than repeating its code.
+`analysis.ipynb` walks through the same steps with outputs saved.
 
 ## Results
 
@@ -93,10 +87,10 @@ Hold-out test set, 154 women:
 | Random forest | 0.817 | 0.687 | 0.661 | 0.778 | 0.575 | 0.174 |
 | XGBoost | 0.813 | 0.670 | 0.595 | 0.611 | 0.579 | 0.187 |
 
-- The three models are close on ROC-AUC. With 54 positive cases in the test set, a 0.004 gap is noise.
+- With 54 positive cases in the test set, the 0.004 ROC-AUC gap between the models is noise.
 - The PR-AUC baseline is 0.35, the share of women with diabetes in the test set.
 - Logistic regression finds 39 of the 54 women with diabetes and raises 25 false alarms among the 100 without. Random forest finds 42 and raises 31.
-- XGBoost has the lowest CV score and the lowest F1. Plain logistic regression does as well as the tree models here.
+- XGBoost has the lowest CV score and the lowest F1.
 
 ![ROC and precision-recall curves](images/roc_pr_curves.png)
 
@@ -104,20 +98,20 @@ Hold-out test set, 154 women:
 
 ### Small neural networks
 
-`deep_learning.py` trains three Keras networks on the same split and preprocessing, with 15% of the training part held back for early stopping (521 fit, 93 validation). Hold-out ROC-AUC: 0.794 for one hidden layer of 16, 0.825 for 12 and 8, 0.803 for 32, 16 and 8. That is one split and one seed, so the 0.825 does not show the networks beat logistic regression.
+`deep_learning.py` trains three Keras networks on the same split and preprocessing. Hold-out ROC-AUC: 0.794 for one hidden layer of 16, 0.825 for 12 and 8, 0.803 for 32, 16 and 8. That is one split and one seed, so the 0.825 does not show the networks beat logistic regression.
 
 ## What the first version got wrong
 
-The 2025 notebooks are kept in `legacy/` with their original outputs. They read data from the old root paths, so they do not re-run in place. The main fixes:
+The 2025 notebooks are in `legacy/` with their original outputs. They read data from the old root paths, so they do not re-run in place.
 
-- Zeros were left in as real values. Glucose, blood pressure, skin thickness, insulin and BMI now treat them as missing.
-- The statsmodels logit had no intercept and gave a pseudo R-squared of 0.059. The current fit, with an intercept, zeros treated as missing and training rows only, gives 0.302.
-- Scaling was fit on all 768 rows before the split, and a later version still imputed on all rows. Both now sit inside the pipeline and see training rows only.
+- Zeros in glucose, blood pressure, skin thickness, insulin and BMI were left in as real values.
+- The statsmodels logit had no intercept and gave a pseudo R-squared of 0.059. With an intercept, zeros treated as missing and training rows only, it gives 0.302.
+- Scaling was fit on all 768 rows before the split, and a later version still imputed on all rows.
 
 ## What I would change
 
 - 768 rows and a 154-row test set make every interval wide. Repeated cross-validation for the importances would say more than one split.
-- One population: Pima women aged 21 and over, a group with a high diabetes rate. The odds ratios may not carry over to other groups.
+- The data covers only Pima women aged 21 and over, a group with a high diabetes rate. The odds ratios may not carry over to other groups.
 - The data is cross-sectional, so none of this is causal.
 - Half the insulin values are imputed. KNN imputation runs before scaling, so glucose and insulin, with the largest raw ranges, dominate the neighbor distance.
 - No HbA1c or fasting glucose, which a clinic would use first.
@@ -142,7 +136,7 @@ uv pip install -r requirements-dl.txt
 .venv/bin/python deep_learning.py        # adds "deep_learning" to results/metrics.json
 ```
 
-To re-run the notebook, install nbconvert and execute it in place:
+To re-run the notebook in place:
 
 ```bash
 uv pip install nbconvert
@@ -153,18 +147,6 @@ uv pip install nbconvert
 
 Python, pandas, NumPy, scikit-learn, XGBoost, statsmodels, SHAP, TensorFlow/Keras, matplotlib.
 
-## Files
+## License
 
-```
-diabetes_pipeline.py      loading, cleaning, split, models, evaluation; writes results/
-make_figures.py           rebuilds every figure in images/
-deep_learning.py          Keras networks on the same split
-analysis.ipynb            step-by-step walkthrough with outputs
-data/                     pima-indians-diabetes.csv
-results/                  metrics.json and CSV tables (metrics, importances, SHAP, odds ratios)
-images/                   README figures
-legacy/                   2025 notebooks, their data copy and saved Keras model
-requirements.txt          pinned environment
-requirements-dl.txt       same plus TensorFlow
-LICENSE                   MIT
-```
+MIT, see `LICENSE`.
